@@ -1,0 +1,79 @@
+<!doctype html><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1">
+<title>SchoolGuard Teacher</title>
+<style>
+body{font:14px system-ui;margin:0;background:#0f1419;color:#e6e6e6}
+header{padding:12px 20px;background:#16202a;display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+h1{font-size:18px;margin:0;flex:1}main{padding:20px;display:grid;gap:20px}
+button,input,select,textarea{font:inherit;padding:6px 10px;border-radius:6px;border:1px solid #345;background:#1c2833;color:#eee}
+button{cursor:pointer;background:#1f8a5b;border:0}button.r{background:#b33}
+.g{display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:12px}
+.c{background:#16202a;border-radius:10px;padding:12px}.c small{color:#8a9}.on{color:#4d9}.off{color:#c66}
+.t{display:flex;gap:6px;align-items:center;margin-top:4px}.t span{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px}
+.t button{padding:2px 8px}textarea{width:100%;min-height:70px;box-sizing:border-box}
+</style>
+<header><h1>🛡️ SchoolGuard</h1>
+<input id=key type=password placeholder="Teacher key"><button onclick="saveKey()">Connect</button>
+<input id=push placeholder="https://link to push to all"><button onclick="cmd('all','push',{url:push.value})">Push link</button>
+<input id=msg placeholder="Message to all"><button onclick="cmd('all','message',{text:msg.value})">Send</button>
+<input id=lock placeholder="Lock to domain e.g. docs.google.com"><button onclick="setLock()">Lock</button><button class=r onclick="lock.value='';setLock()">Unlock</button></header>
+<main>
+<section><h3>Students <span id=n></span></h3><div class=g id=st></div></section>
+<section class=c><h3>Filtering</h3>
+Blocked domains (one per line)<textarea id=bl></textarea>
+Blocked keywords in URL (one per line)<textarea id=kw></textarea>
+<p>Quick add: <button onclick="add('games')">Games</button> <button onclick="add('social')">Social</button> <button onclick="add('video')">Video</button>
+<button onclick="saveS()">Save filter</button></p></section>
+<section class=c><h3>Test browser <small>(acts like a student's browser with your saved filter)</small></h3>
+<div style="display:flex;gap:6px;margin-bottom:8px"><button onclick="tb.back()">←</button>
+<input id=addr style="flex:1" placeholder="Search or enter a URL" onkeydown="if(event.key=='Enter')tb.go(addr.value)"><button onclick="tb.go(addr.value)">Go</button></div>
+<div id=tbs style="margin-bottom:6px"></div>
+<iframe id=fr sandbox="allow-scripts allow-forms" style="width:100%;height:480px;border:0;background:#fff;border-radius:6px"></iframe>
+<small>Some sites may not load fully here. Filter rules apply to every page and link click. Save the filter first to test changes.</small></section>
+<section class=c><h3>Blocked-attempt log</h3><div id=log></div></section>
+</main>
+<script>
+const $=id=>document.getElementById(id),e=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+let K=localStorage.k||'',S={},dirty=false;key.value=K;
+const P={games:'roblox.com\ncoolmathgames.com\nminiclip.com\ncrazygames.com\npoki.com\nkrunker.io',social:'tiktok.com\ninstagram.com\nsnapchat.com\nfacebook.com\nx.com\ndiscord.com',video:'youtube.com\ntwitch.tv\nnetflix.com'};
+function saveKey(){K=key.value;localStorage.k=K;poll()}
+async function api(p,b){const r=await fetch(p,{method:b?'POST':'GET',headers:{'x-key':K},body:b?JSON.stringify(b):undefined});return r.json()}
+function cmd(to,type,data){api('/api/command',{to,type,data})}
+function add(k){bl.value=(bl.value.trim()+'\n'+P[k]).trim();dirty=true}
+bl.oninput=kw.oninput=()=>dirty=true;
+async function saveS(){S.blocked=bl.value.split('\n').map(x=>x.trim()).filter(Boolean);S.keywords=kw.value.split('\n').map(x=>x.trim()).filter(Boolean);await api('/api/settings',S);dirty=false}
+async function setLock(){S.lock=lock.value.trim()||null;await api('/api/settings',S)}
+async function poll(){
+ const d=await api('/api/state');if(d.error)return;S=d.settings;
+ if(!dirty){bl.value=S.blocked.join('\n');kw.value=S.keywords.join('\n')}
+ const ids=Object.keys(d.students);n.textContent='('+ids.length+')';
+ st.innerHTML=ids.map(id=>{const s=d.students[id],on=Date.now()-s.seen<75000;
+  return `<div class=c><b>${e(s.name)}</b> <small class="${on?'on':'off'}">${on?'online':'offline'}</small><br><small>${e(s.active)}</small>
+  ${(s.tabs||[]).map(t=>`<div class=t><span title="${e(t.url)}">${e(t.title||t.url)}</span><button class=r onclick="cmd('${id}','close_tab',{tabId:${+t.id}})">✕</button></div>`).join('')}</div>`}).join('');
+ log.innerHTML=d.log.slice().reverse().slice(0,50).map(l=>`${new Date(l.t).toLocaleTimeString()} — ${e(l.name)}: ${e(l.url)}<br>`).join('')||'None yet';
+}
+
+const tb=(()=>{const hist=[];
+ const host=u=>{try{return new URL(u).hostname.replace(/^www\./,'').toLowerCase()}catch(x){return ''}};
+ const m=(h,d)=>h==d||h.endsWith('.'+d);
+ function why(u){const h=host(u);
+  for(const d of S.blocked||[])if(m(h,d.toLowerCase()))return 'domain '+d;
+  for(const k of S.keywords||[])if(k&&u.toLowerCase().includes(k.toLowerCase()))return 'keyword '+k;
+  if(S.lock&&!m(h,S.lock.toLowerCase()))return 'locked to '+S.lock;return ''}
+ function norm(raw){raw=raw.trim();if(!raw)return '';
+  if(/^https?:\/\//i.test(raw))return raw;
+  if(/^[^\s]+\.[a-z]{2,}(\/.*)?$/i.test(raw))return 'https://'+raw;
+  return 'https://html.duckduckgo.com/html/?q='+encodeURIComponent(raw)}
+ function go(raw,noPush){let u=norm(raw);if(!u)return;
+  try{const x=new URL(u,'https://x.com');if(/duckduckgo\.com$/.test(x.hostname)&&x.pathname.startsWith('/l/')&&x.searchParams.get('uddg'))u=new URL(x.searchParams.get('uddg'),'https://x.com').href}catch(e){}
+  addr.value=u;const r=why(u);
+  if(r){tbs.innerHTML='<b style="color:#e66">Blocked</b> — '+e(r);
+   fr.removeAttribute('src');fr.srcdoc='<body style="font:20px sans-serif;text-align:center;margin-top:15vh;background:#111;color:#eee"><h1>🛡️ Blocked</h1><p>This page isn\'t available right now at school.</p></body>';
+   api('/api/testlog',{url:u});return}
+  tbs.innerHTML='<b style="color:#4d9">Allowed</b> — '+e(host(u));
+  if(!noPush)hist.push(u);
+  fr.removeAttribute('srcdoc');fr.src='/proxy?key='+encodeURIComponent(K)+'&url='+encodeURIComponent(u)}
+ function back(){hist.pop();const p=hist.pop();if(p)go(p)}
+ window.addEventListener('message',ev=>{if(ev.source===fr.contentWindow&&ev.data&&ev.data.go)go(ev.data.go)});
+ return{go,back}})();
+setInterval(poll,3000);poll();
+</script>
