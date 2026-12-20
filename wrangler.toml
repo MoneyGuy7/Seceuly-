@@ -1,0 +1,12 @@
+name = "schoolguard"
+main = "worker.js"
+compatibility_date = "2024-11-01"
+
+[[rules]]
+type = "Text"
+globs = ["**/*.html"]
+fallthrough = true
+
+[[kv_namespaces]]
+binding = "DB"
+id = "2f142745009b469a8d91831647847192"
