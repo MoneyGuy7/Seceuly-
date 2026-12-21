@@ -1,0 +1,64 @@
+<!doctype html><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1">
+<title>SchoolGuard Browser</title>
+<style>
+html,body{margin:0;height:100%;font:13px system-ui;background:#1b2229;color:#eee;display:flex;flex-direction:column}
+#tabs{display:flex;gap:2px;padding:6px 6px 0;background:#0f1419;overflow-x:auto}
+.tab{display:flex;align-items:center;gap:6px;padding:6px 10px;background:#232d36;border-radius:8px 8px 0 0;width:170px;cursor:pointer;flex-shrink:0}
+.tab.a{background:#1b2229}.tab span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1}
+#bar{display:flex;gap:6px;padding:6px}#addr{flex:1}
+button,input{font:inherit;padding:5px 10px;border-radius:6px;border:1px solid #345;background:#232d36;color:#eee}button{cursor:pointer}
+#msg{display:none;background:#1f8a5b;padding:8px 10px}#st{padding:2px 10px;color:#8a9;min-height:16px}
+#views{flex:1;position:relative}
+iframe{position:absolute;inset:0;width:100%;height:100%;border:0;background:#fff;visibility:hidden}iframe.on{visibility:visible}
+</style>
+<div id=tabs></div>
+<div id=bar><button id=bk>←</button><button id=fw>→</button><button id=rl>↻</button>
+<input id=addr placeholder="Search or enter a URL"><button id=nt>+ Tab</button><button id=kb>Key</button></div>
+<div id=msg></div><div id=st></div><div id=views></div>
+<script>
+const $=id=>document.getElementById(id);
+let K=localStorage.k||'',S={blocked:[],keywords:[],lock:null},tabs=[],cur=null,nid=1,events=[];
+const ID=localStorage.bid||(localStorage.bid='web-'+Math.random().toString(36).slice(2));
+const BLOCKED='<body style="font:20px sans-serif;text-align:center;margin-top:15vh;background:#111;color:#eee"><h1>🛡️ Blocked</h1><p>This page isn\'t available right now at school.</p></body>';
+const host=u=>{try{return new URL(u).hostname.replace(/^www\./,'').toLowerCase()}catch(x){return ''}};
+const m=(h,d)=>h==d||h.endsWith('.'+d);
+function why(u){const h=host(u);
+ for(const d of S.blocked||[])if(m(h,d.toLowerCase()))return 'domain '+d;
+ for(const k of S.keywords||[])if(k&&u.toLowerCase().includes(k.toLowerCase()))return 'keyword '+k;
+ if(S.lock&&!m(h,S.lock.toLowerCase()))return 'locked to '+S.lock;return ''}
+function norm(r){r=(r||'').trim();if(!r)return 'https://html.duckduckgo.com/html/';
+ if(/^https?:\/\//i.test(r))return r;
+ if(/^[^\s]+\.[a-z]{2,}(\/.*)?$/i.test(r))return 'https://'+r;
+ return 'https://html.duckduckgo.com/html/?q='+encodeURIComponent(r)}
+function unwrap(u){try{const x=new URL(u);if(/duckduckgo\.com$/.test(x.hostname)&&x.pathname.startsWith('/l/')&&x.searchParams.get('uddg'))return new URL(x.searchParams.get('uddg'),'https://x.com').href}catch(e){}return u}
+function status(s){$('st').textContent=s}
+function newTab(url){const fr=document.createElement('iframe');fr.setAttribute('sandbox','allow-scripts allow-forms');
+ $('views').appendChild(fr);const t={id:nid++,fr,title:'New tab',url:'',hist:[],i:-1};tabs.push(t);sel(t);go(t,url)}
+function sel(t){cur=t;tabs.forEach(x=>x.fr.classList.toggle('on',x===t));$('addr').value=t.url;draw()}
+function closeTab(t){tabs=tabs.filter(x=>x!==t);t.fr.remove();if(!tabs.length)newTab();else if(cur===t)sel(tabs[tabs.length-1]);else draw()}
+function go(t,raw,keep){const u=unwrap(norm(raw)),r=why(u);t.url=u;
+ if(!keep){t.hist=t.hist.slice(0,t.i+1);t.hist.push(u);t.i=t.hist.length-1}
+ if(r){t.title='Blocked';events.push({t:Date.now(),url:u});t.fr.removeAttribute('src');t.fr.srcdoc=BLOCKED;if(t===cur)status('Blocked — '+r)}
+ else{t.title=host(u);t.fr.removeAttribute('srcdoc');t.fr.src='/proxy?key='+encodeURIComponent(K)+'&url='+encodeURIComponent(u)+'&_='+Date.now();if(t===cur)status('')}
+ if(t===cur)$('addr').value=u;draw()}
+function draw(){const b=$('tabs');b.innerHTML='';tabs.forEach(t=>{const d=document.createElement('div');d.className='tab'+(t===cur?' a':'');
+ const s=document.createElement('span');s.textContent=t.title||t.url;const x=document.createElement('b');x.textContent='✕';
+ x.onclick=ev=>{ev.stopPropagation();closeTab(t)};d.onclick=()=>sel(t);d.append(s,x);b.appendChild(d)})}
+$('addr').onkeydown=e=>{if(e.key=='Enter'&&cur)go(cur,$('addr').value)};
+$('bk').onclick=()=>{if(cur&&cur.i>0){cur.i--;go(cur,cur.hist[cur.i],true)}};
+$('fw').onclick=()=>{if(cur&&cur.i<cur.hist.length-1){cur.i++;go(cur,cur.hist[cur.i],true)}};
+$('rl').onclick=()=>cur&&go(cur,cur.url,true);
+$('nt').onclick=()=>newTab();
+$('kb').onclick=()=>{const k=prompt('Teacher key');if(k){K=k;localStorage.k=k;cur&&go(cur,cur.url,true)}};
+window.addEventListener('message',ev=>{const t=tabs.find(x=>x.fr.contentWindow===ev.source);if(!t||!ev.data)return;
+ if(ev.data.go)go(t,ev.data.go);else if(ev.data.title&&t.title!='Blocked'){t.title=ev.data.title;draw()}});
+function banner(x){const b=$('msg');b.textContent='📢 Message from your teacher: '+x;b.style.display='block';clearTimeout(banner.t);banner.t=setTimeout(()=>b.style.display='none',15000)}
+async function beat(){const sent=events;events=[];
+ try{const r=await (await fetch('/api/heartbeat',{method:'POST',body:JSON.stringify({id:ID,name:'Web Browser',active:cur?cur.url:'',events:sent,tabs:tabs.map(t=>({id:t.id,title:t.title,url:t.url,active:t===cur}))})})).json();
+  S=r.settings||S;
+  for(const c of r.cmds||[]){if(c.type=='push')newTab(c.data.url);if(c.type=='message')banner(c.data.text);
+   if(c.type=='close_tab'){const t=tabs.find(x=>x.id==c.data.tabId);if(t)closeTab(t)}}}
+ catch(e){events=sent.concat(events)}}
+setInterval(beat,3000);beat();newTab();
+if(!K)setTimeout(()=>$('kb').click(),300);
+</script>
